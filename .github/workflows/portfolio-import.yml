@@ -1,0 +1,79 @@
+name: Import verified portfolio files
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portfolio-import.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  import-site:
+    if: github.repository == 'Rare-Dave/rare-dave.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Copy the public portfolio and check each file against the reviewed version
+        shell: bash
+        run: |
+          set -eu
+          test ! -e index.html
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from subprocess import check_output
+
+          source = "https://hoititou-godwin.capableblackbird64.chatgpt.site/"
+          destination = "https://rare-dave.github.io/"
+          manifest = """
+          81e41482190b13ccf81651d68a8ea629f0da16d912a893d4d7cfa326e78f2cea  Hoititou-David-Godwin-CV.pdf
+          c752696588f804b85434b435a757029388c39b9372ac8bc40bdde224adb48ee5  assets/blue-hour.webp
+          e0db48b79de71dd9af3030b05519abc7606e16bd5d798eb5ac8ff278716b5448  assets/building.svg
+          5eb13fd44d81848c828056a4592c95afc63818eaf8ed24e956a78f64b38f6490  assets/fonts/inter-400.woff
+          51505249e71aec6aedffec5c8c6d59f04356fa5c96c10a24c6670d7e78f2dfe7  assets/fonts/inter-700.woff
+          5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57  assets/fonts/inter-LICENSE.txt
+          bee1f66dfaeb497072ddd547b6cc58bd7d13826e7717351092c5c4a6cc2f059d  assets/fonts/manrope-700.woff
+          58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b  assets/fonts/manrope-LICENSE.txt
+          030eadf324aeec5b91067038b8aba7babe1dfcd70e06a6bbabc61d5a70d14417  assets/hoititou.jpg
+          1e91119585498ba10d1956a1cc8f547b1ebe8bc804a38621eafeb20531ce3435  assets/icon.svg
+          60c68deaec0e456b63e73a44107f4b9a9c76e44f51cb125b60342bcbbde834e1  assets/share.jpg
+          a4d132cf227dc104ee9b9fa742e1d94f54ef2c8cc66af21e1b4983deb728b957  assets/touch.png
+          f10f61bdb97f43db90dfa07401a5f60eb32142e774a8ebf066c0d5c3a86bf5e0  index.html
+          e954bfc9e481bb52ce37879fbcab94a1a483b2d9939e28f47cb69e0de6b6b26b  main.js
+          3dfc5dec97330a80b04bfb4d7aad13e53db4412bd29d44fe6fd15b20e524dc18  robots.txt
+          4ec83703a7af348b61d651499b79f1a558d4cf7dc387513d9890aca4f189434d  sitemap.xml
+          78a19de6221afb2add4227626dc073d5faa018a5b296a0c7132ef90bf08ee5dc  styles.css
+          """.strip()
+          for entry in manifest.splitlines():
+              expected, name = entry.split()
+              path = Path(name)
+              if path.exists():
+                  raise SystemExit("Existing site file, stopping: " + name)
+              data = check_output([
+                  "curl", "--fail", "--silent", "--show-error", "--retry", "3",
+                  "--max-time", "35", source + name
+              ])
+              if name == "index.html":
+                  # Keep the original markup, excluding the hosting provider's injected footer.
+                  data = data.partition(b"</footer>")[0] + b"</footer>\n</body>\n</html>\n"
+                  data = data.replace(b"Hoititou David<br>", b"Hoititou David <br>")
+              if name.endswith(".pdf"):
+                  # PDF objects have fixed byte offsets. Use whitespace outside the URI.
+                  before = b"/URI(" + source.encode() + b")"
+                  after = b"/URI(" + destination.encode() + b")"
+                  data = data.replace(before, after.ljust(len(before)))
+              elif name.endswith((".xml", ".txt", ".html")):
+                  data = data.replace(source.encode(), destination.encode())
+              if sha256(data).hexdigest() != expected:
+                  raise SystemExit("Unexpected file content: " + name)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+              print("Verified", name)
+          Path(".nojekyll").touch()
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .nojekyll index.html main.js styles.css assets robots.txt sitemap.xml Hoititou-David-Godwin-CV.pdf
+          git commit -m "Publish Hoititou David Godwin’s engineering portfolio"
+          git push origin HEAD:main
